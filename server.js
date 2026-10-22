@@ -136,7 +136,7 @@ app.post('/api/dns/test', async (req, res) => {
   try {
     const hostname = req.body.hostname || 'generativelanguage.googleapis.com';
     const dohProvider = PROVIDERS.find(p => p.transport === 'doh') || PROVIDERS[0];
-    
+
     const startTime = Date.now();
     const resolvedIps = await resolveViaProvider(hostname, dohProvider);
     const latencyMs = Date.now() - startTime;
