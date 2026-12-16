@@ -201,10 +201,14 @@ function probeGoogleAccess(targetIp = null, timeoutMs = 2500) {
             (res.statusCode === 400 || res.statusCode === 403) &&
             /location is not supported|user location|FAILED_PRECONDITION/i.test(body);
 
+          const isUnauthOnly = res.statusCode === 401 || (res.statusCode === 403 && !isLocationBlocked);
+
           done({
             host,
             status: res.statusCode,
-            allowed: !isLocationBlocked && res.statusCode < 500,
+            allowed: !isLocationBlocked && res.statusCode === 200,
+            reachable: !isLocationBlocked && res.statusCode < 500,
+            unauthOnly: isUnauthOnly,
             blocked: isLocationBlocked,
             aborted: false,
             error: isLocationBlocked ? 'User location is not supported' : null,
@@ -217,6 +221,8 @@ function probeGoogleAccess(targetIp = null, timeoutMs = 2500) {
           host,
           status: 0,
           allowed: false,
+          reachable: false,
+          unauthOnly: false,
           blocked: false,
           aborted: true,
           error: err.message,
@@ -229,6 +235,8 @@ function probeGoogleAccess(targetIp = null, timeoutMs = 2500) {
           host,
           status: 0,
           allowed: false,
+          reachable: false,
+          unauthOnly: false,
           blocked: false,
           aborted: true,
           error: 'timeout',
@@ -245,10 +253,12 @@ function probeGoogleAccess(targetIp = null, timeoutMs = 2500) {
     probeOne('cloudcode-pa.googleapis.com', '/v1internal:loadCodeAssist', 'POST'),
   ]).then((results) => {
     const anyBlocked = results.some(r => r.blocked);
+    const anyReachable = results.some(r => r.reachable);
     const anyAllowed = results.some(r => r.allowed);
     const allAborted = results.every(r => r.aborted);
     return {
-      ok: anyAllowed && !anyBlocked,
+      ok: anyReachable && !anyBlocked,
+      verifiedOpen: anyAllowed && !anyBlocked,
       blocked: anyBlocked,
       aborted: allAborted,
       results,

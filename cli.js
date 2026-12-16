@@ -115,9 +115,9 @@ async function runAutoStart() {
 
     const postProbe = await probeGoogleAccess(null, 2500);
     if (postProbe.ok) {
-      console.log(`  ${C.green}✓${C.reset}  Google AI API tasdiqlandi — ulanish ochiq!`);
+      console.log(`  ${C.green}✓${C.reset}  Google AI API tarmoq darajasida javob bermoqda (agar IDE da 400 region xatosi chiqsa — VPN IP yoki Google akkaunt regionini almashtiring).`);
     } else if (postProbe.blocked) {
-      console.log(`  ${C.yellow}⚠${C.reset}  Google hali ham bu IP/hududni rad etmoqda ("User location is not supported").`);
+      console.log(`  ${C.yellow}⚠${C.reset}  Google bu IP/hududni rad etmoqda ("User location is not supported").`);
       console.log(`     ${C.dim}• Agar VPN yoqilgan bo'lsa — VPN ni o'chirib SmartDNS bilan sinang yoki boshqa davlat (NL/DE/US) VPN tanlang.${C.reset}`);
       console.log(`     ${C.dim}• Windows tarmoq adapterida IPv6 ni o'chirib qo'ying.${C.reset}`);
     }
