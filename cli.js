@@ -36,10 +36,12 @@ const {
   handleWatchdog,
 } = require('./src/ui/handlers');
 
+const RESTRICTED_COUNTRIES = new Set(['RU', 'BY', 'CN', 'IR', 'KP', 'SY', 'CU', 'SD']);
+
 /**
  * Avtomatik rejim (npm start):
  * Barcha aniqlangan va hali patchlanmagan (qolgan) o'rnatilmalarni avtomatik tanlab patchlaydi,
- * SmartDNS ni yoqadi va Watchdog + DNS relay ni ishga tushiradi (Web UI siz).
+ * regionga qarab SmartDNS yoki VPN rejimini sozlaydi va Watchdog ni ishga tushiradi (Web UI siz).
  */
 async function runAutoStart() {
   cls();
@@ -80,15 +82,34 @@ async function runAutoStart() {
   }
 
   console.log('');
-  console.log(`  ${C.cyan}ℹ${C.reset}  SmartDNS va tarmoq sozlamalari tekshirilmoqda...`);
-  const res = await bypass.enable({ force: true });
-  const dRes = res && res.dns;
+  const country = String(netInfo?.country || '').toUpperCase();
+  const forceSmartDns = process.argv.includes('--smartdns') || process.env.FORCE_SMARTDNS === 'true';
+  const needsSmartDns = forceSmartDns || !country || country === 'UNKNOWN' || RESTRICTED_COUNTRIES.has(country);
 
-  if (dRes && dRes.ok) {
-    console.log(`  ${C.green}✓${C.reset}  SmartDNS faol (${dRes.method || 'active'}).`);
-  } else if (dRes && dRes.error) {
-    console.log(`  ${C.yellow}⚠${C.reset}  SmartDNS: ${dRes.error}`);
+  let dRes = null;
+  if (needsSmartDns) {
+    console.log(`  ${C.cyan}ℹ${C.reset}  Cheklangan hudud (${country || 'UNKNOWN'}) — SmartDNS va tarmoq sozlamalari yoqilmoqda...`);
+    const res = await bypass.enable({ force: true });
+    dRes = res && res.dns;
+
+    if (dRes && dRes.ok) {
+      console.log(`  ${C.green}✓${C.reset}  SmartDNS faol (${dRes.method || 'active'}).`);
+    } else if (dRes && dRes.error) {
+      console.log(`  ${C.yellow}⚠${C.reset}  SmartDNS: ${dRes.error}`);
+    }
+  } else {
+    console.log(`  ${C.cyan}ℹ${C.reset}  Qo'llab-quvvatlanadigan hudud / VPN aniqlandi (${country}) — tarmoq tozalanmoqda...`);
+    patch.patchAllInstalls({ force: true });
+    dnsBypass.teardown(true);
+    console.log(`  ${C.green}✓${C.reset}  Eski hosts/NRPT qoidalari tozalandi — trafik to'g'ridan-to'g'ri ${country} VPN orqali o'tadi.`);
   }
+
+  try {
+    const { isIdeRunning } = require('./src/bypass/patcher/process');
+    if (isIdeRunning()) {
+      console.log(`  ${C.yellow}ℹ${C.reset}  Antigravity IDE ochiq: o'zgarishlar kuchga kirishi uchun IDE ni yopib qaytadan oching (Restart/Reload).`);
+    }
+  } catch (_) {}
 
   console.log('');
   console.log(`  ${C.bold}${C.green}✅ Tayyor! Antigravity avtomatik sozlandi.${C.reset}`);
@@ -100,12 +121,14 @@ async function runAutoStart() {
     wd.on('failed', ({ bin }) => console.log(`  ${C.red}✗${C.reset}  Qayta patchlashda xato: ${bin}`));
     wd.start();
 
-    console.log(`  ${C.dim}SmartDNS Relay va Watchdog fonda ishlamoqda. To'xtatish uchun Ctrl+C bosing.${C.reset}\n`);
+    console.log(`  ${C.dim}Watchdog fonda ishlamoqda. To'xtatish uchun Ctrl+C bosing.${C.reset}\n`);
 
     const shutdown = () => {
       console.log(`\n  ${C.cyan}ℹ${C.reset}  To'xtatilmoqda...`);
       wd.stop();
-      bypass.disable(true);
+      if (needsSmartDns) {
+        bypass.disable(true);
+      }
       process.exit(0);
     };
     process.on('SIGINT', shutdown);

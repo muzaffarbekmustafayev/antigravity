@@ -49,7 +49,10 @@ function getOrCreateHttp2Session(provider, ip) {
       } catch (_) {}
     };
 
+    session.setTimeout(3000, cleanup);
+    if (typeof session.unref === 'function') session.unref();
     session.on('error', cleanup);
+    session.on('frameError', cleanup);
     session.on('close', cleanup);
     session.on('goaway', cleanup);
 

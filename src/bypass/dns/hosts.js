@@ -138,19 +138,22 @@ function removeHostsEntries() {
 async function pinHostsFallback(ifName) {
   try {
     const defaultIp = (DEFAULT_FALLBACK_IPS && DEFAULT_FALLBACK_IPS[0]) || '157.22.178.37';
-    const promises = AG_HOSTNAMES.map(async (hostname) => {
-      for (const p of PROVIDERS) {
-        try {
-          const ips = await resolveViaProvider(hostname, p, ifName);
-          if (ips && ips.length) {
-            return { hostname, ip: ips[0] };
-          }
-        } catch (_) {}
+    const resolveFast = async (hostname) => {
+      const providerTasks = PROVIDERS.map(async (p) => {
+        const ips = await resolveViaProvider(hostname, p, ifName);
+        if (ips && ips.length) return ips[0];
+        throw new Error('empty');
+      });
+      const timeoutTask = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000));
+      try {
+        const ip = await Promise.race([Promise.any(providerTasks), timeoutTask]);
+        return { hostname, ip };
+      } catch (_) {
+        return { hostname, ip: defaultIp };
       }
-      return { hostname, ip: defaultIp };
-    });
+    };
 
-    const entries = (await Promise.all(promises)).filter(Boolean);
+    const entries = (await Promise.all(AG_HOSTNAMES.map(resolveFast))).filter(Boolean);
 
     if (entries.length > 0) {
       Logger.debug(`Hosts fayli uchun ${entries.length} ta domen IP manzillari muvaffaqiyatli aniqlandi.`);

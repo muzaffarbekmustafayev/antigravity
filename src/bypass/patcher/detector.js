@@ -122,6 +122,12 @@ function findBinaryTargets(installRoot) {
     } catch (_) {}
   }
 
+  const SKIP_DIRS = new Set([
+    'node_modules', '.git', 'locales', 'logs', 'log',
+    'cache', 'cacheddata', 'gpucache', 'code cache', 'crashpad',
+  ]);
+  const NON_BIN_EXT_RE = /\.(log|txt|js|mjs|cjs|ts|json|map|md|yml|yaml|xml|pid|lock|tmp|agtmp|bak|old|ag_backup|ag_meta\.json|pdb|dll|so|dylib)$/i;
+
   // Chuqur rekursiv skanerlash (barcha language_server*.exe larni aniqlash)
   function deepScan(dir, depth = 0) {
     if (depth > 6) return;
@@ -131,15 +137,17 @@ function findBinaryTargets(installRoot) {
         const full = path.join(dir, item.name);
         if (item.isDirectory()) {
           const lower = item.name.toLowerCase();
-          if (lower !== 'node_modules' && lower !== '.git' && lower !== 'locales') {
+          if (!SKIP_DIRS.has(lower)) {
             deepScan(full, depth + 1);
           }
         } else if (item.isFile()) {
           const lower = item.name.toLowerCase();
-          if (lower.startsWith('language_server') || lower === 'agy.exe' || lower === 'agy') {
-            if (!lower.endsWith('.js') && !lower.endsWith('.json') && !lower.endsWith('.ag_backup') && !lower.endsWith('.ag_meta.json')) {
-              targets.add(path.resolve(full));
-            }
+          const isMatch = isWin
+            ? (lower === 'agy.exe' || (lower.startsWith('language_server') && lower.endsWith('.exe')))
+            : ((lower === 'agy' || lower.startsWith('language_server')) && !NON_BIN_EXT_RE.test(lower));
+
+          if (isMatch) {
+            targets.add(path.resolve(full));
           }
         }
       }
