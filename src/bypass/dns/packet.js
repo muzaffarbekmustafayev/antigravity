@@ -136,9 +136,33 @@ function parseDnsARecords(buf) {
   }
 }
 
+function getDnsQueryType(buf) {
+  if (!buf || !Buffer.isBuffer(buf) || buf.length < 16) return 1;
+  try {
+    const offset = skipDnsName(buf, 12);
+    if (offset === null || offset + 2 > buf.length) return 1;
+    return buf.readUInt16BE(offset);
+  } catch (_) {
+    return 1;
+  }
+}
+
+function buildEmptyNoErrorResponse(queryBuf) {
+  if (!queryBuf || !Buffer.isBuffer(queryBuf) || queryBuf.length < 12) return null;
+  const resp = Buffer.from(queryBuf);
+  resp[2] = (queryBuf[2] & 0x01) | 0x81; // QR=1, RD preserved, RA=1
+  resp[3] = 0x80; // RA=1, RCODE=0 (NOERROR)
+  resp.writeUInt16BE(0, 6); // ANCOUNT = 0
+  resp.writeUInt16BE(0, 8); // NSCOUNT = 0
+  resp.writeUInt16BE(0, 10); // ARCOUNT = 0
+  return resp;
+}
+
 module.exports = {
   buildDnsQuery,
   parseDnsQueryName,
   parseDnsARecords,
   skipDnsName,
+  getDnsQueryType,
+  buildEmptyNoErrorResponse,
 };

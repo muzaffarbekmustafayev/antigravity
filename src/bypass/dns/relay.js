@@ -8,12 +8,13 @@ const dgram = require('dgram');
 const { execSync } = require('child_process');
 const os = require('os');
 const { RELAY_IP, RELAY_PORT, AG_HOSTNAMES } = require('./constants');
-const { parseDnsQueryName } = require('./packet');
+const { parseDnsQueryName, getDnsQueryType, buildEmptyNoErrorResponse } = require('./packet');
 const { forwardToProviders, forwardToSystem } = require('./forwarder');
 const Logger = require('../../logger');
 
 let _relayServer = null;
 let _relayEgress = null;
+const _agAnswerCache = new Map();
 
 const PROTECTED_PROCESS_NAMES = [
   'sota.exe', 'sota', 'sotavpn.exe', 'sotavpn', 'sota-client.exe', 'sota-service.exe',
@@ -258,19 +259,36 @@ function startRelay(egress, maxRetries = 3) {
           const hostname = parseDnsQueryName(msg);
           if (!hostname) return;
 
-          const isAgHost = AG_HOSTNAMES.some(h => hostname.toLowerCase() === h.toLowerCase());
+          const hostKey = hostname.toLowerCase();
+          const isAgHost = AG_HOSTNAMES.some(h => hostKey === h.toLowerCase());
 
           if (!isAgHost) {
             forwardToSystem(msg, rinfo, server);
             return;
           }
 
+          const qtype = getDnsQueryType(msg);
+          if (qtype === 28 /* AAAA */) {
+            const emptyResp = buildEmptyNoErrorResponse(msg);
+            if (emptyResp) {
+              server.send(emptyResp, rinfo.port, rinfo.address, () => {});
+            }
+            return;
+          }
+
           const ifName = _relayEgress?.ifName || null;
           const answer = await forwardToProviders(msg, hostname, ifName);
           if (answer) {
+            _agAnswerCache.set(hostKey, Buffer.from(answer));
             server.send(answer, rinfo.port, rinfo.address, () => {});
           } else {
-            forwardToSystem(msg, rinfo, server);
+            const cached = _agAnswerCache.get(hostKey);
+            if (cached && cached.length >= 12 && msg.length >= 2) {
+              const reply = Buffer.from(cached);
+              reply[0] = msg[0];
+              reply[1] = msg[1];
+              server.send(reply, rinfo.port, rinfo.address, () => {});
+            }
           }
         } catch (err) {
           Logger.debug('[relay] Xabar qayta ishlashda xato:', err.message);
