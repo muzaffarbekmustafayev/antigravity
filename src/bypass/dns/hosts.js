@@ -1,22 +1,32 @@
 /**
- * hosts.js — Windows va Unix tizimlari uchun hosts faylini xavfsiz boshqarish (fallback)
- * Windows CRLF (\r\n) va Read-Only atributlarini to'g'ri boshqaradi.
+ * hosts.js — Windows va Unix tizimlari uchun hosts faylini xavfsiz boshqarish
+ * Har bir Antigravity domeni uchun tirik SmartDNS SNI proksi IP sini TLS+HTTPS orqali tekshiradi,
+ * o'lik (217.60.179.6) yoki to'g'ridan-to'g'ri Google (172.217.*) yozuvlarni tozalaydi.
  */
 
 'use strict';
 
-const fs   = require('fs');
-const path = require('path');
-const os   = require('os');
+const fs    = require('fs');
+const path  = require('path');
+const os    = require('os');
+const https = require('https');
 const { execFileSync } = require('child_process');
-const { HOSTS_BEGIN, HOSTS_END, AG_HOSTNAMES, PROVIDERS, DEFAULT_FALLBACK_IPS } = require('./constants');
-const { resolveViaProvider } = require('./forwarder');
+const {
+  HOSTS_BEGIN,
+  HOSTS_END,
+  AG_HOSTNAMES,
+  PROVIDERS,
+  DEFAULT_FALLBACK_IPS,
+  isSinkholeIp,
+  isGoogleDirectIp,
+} = require('./constants');
 const Logger = require('../../logger');
 
 const LEGACY_HOSTS_BEGIN = '# BEGIN ANTIGRAVITY-BYPASS-RUSSIA';
 const LEGACY_HOSTS_END   = '# END ANTIGRAVITY-BYPASS-RUSSIA';
 
 const EOL = os.platform() === 'win32' ? '\r\n' : '\n';
+const AG_HOST_SET = new Set(AG_HOSTNAMES.map(h => h.toLowerCase()));
 
 function hostsPath() {
   if (os.platform() === 'win32') {
@@ -36,7 +46,6 @@ function renderHostsBlock(entries) {
 }
 
 function replaceHostsBlock(existing, block) {
-  // \r\n va \n larni to'g'ri ajratish
   const lines = existing.replace(/\r\n/g, '\n').split('\n');
   let inside = false;
   let insideLegacy = false;
@@ -49,6 +58,15 @@ function replaceHostsBlock(existing, block) {
 
     if (trimmed.startsWith(LEGACY_HOSTS_BEGIN)) { insideLegacy = true; continue; }
     if (insideLegacy) { if (trimmed.startsWith(LEGACY_HOSTS_END)) insideLegacy = false; continue; }
+
+    // Boshqa vositalar qoldirgan eski Antigravity yozuvlarini ham tozalash
+    if (trimmed && !trimmed.startsWith('#')) {
+      const noComment = trimmed.split('#')[0].trim();
+      const parts = noComment.split(/\s+/);
+      if (parts.length >= 2 && parts.slice(1).some(h => AG_HOST_SET.has(h.toLowerCase()))) {
+        continue;
+      }
+    }
 
     kept.push(line);
   }
@@ -99,7 +117,6 @@ function writeHostsEntries(entries) {
         fs.writeFileSync(p, upd, 'utf8');
       } catch (writeErr) {
         if (os.platform() === 'win32' && (writeErr.code === 'EPERM' || writeErr.code === 'EACCES')) {
-          // Administrator huquqi bilan vaqtinchalik fayldan nusxalash
           const tmpFile = path.join(os.tmpdir(), `ag_hosts_${Date.now()}.tmp`);
           fs.writeFileSync(tmpFile, upd, 'utf8');
           const psScript = `Copy-Item -Path '${tmpFile}' -Destination '${p}' -Force; Remove-Item -Path '${tmpFile}' -Force`;
@@ -128,69 +145,180 @@ function removeHostsEntries() {
     const p = hostsPath();
     if (!fs.existsSync(p)) return { ok: true };
     const cur = fs.readFileSync(p, 'utf8');
-    if (!cur.includes(HOSTS_BEGIN) && !cur.includes(LEGACY_HOSTS_BEGIN)) return { ok: true };
+    const cleaned = replaceHostsBlock(cur, null);
+    if (cleaned === cur) return { ok: true };
     return writeHostsEntries([]);
   } catch (e) {
     return { ok: false, error: e.message };
   }
 }
 
+/**
+ * Berilgan SmartDNS proksi IP muayyan domen uchun TLS SNI + HTTPS orqali haqiqatda ishlashini tekshirish
+ */
+function probeHostnameViaIp(ip, hostname, timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    let finished = false;
+    const done = (ok) => {
+      if (!finished) {
+        finished = true;
+        resolve(ok);
+      }
+    };
+
+    const reqPath = hostname.includes('cloudcode')
+      ? '/v1internal:loadCodeAssist'
+      : (hostname.includes('generativelanguage') ? '/v1beta/models' : '/');
+    const method = hostname.includes('cloudcode') ? 'POST' : 'GET';
+
+    const req = https.request({
+      host: ip,
+      port: 443,
+      path: reqPath,
+      method,
+      servername: hostname,
+      headers: {
+        Host: hostname,
+        'Content-Type': 'application/json',
+      },
+      timeout: timeoutMs,
+    }, (res) => {
+      let body = '';
+      res.on('data', (c) => {
+        if (body.length < 1024) body += c;
+      });
+      res.on('end', () => {
+        const locBlocked =
+          (res.statusCode === 400 || res.statusCode === 403) &&
+          /location is not supported|user location|FAILED_PRECONDITION/i.test(body);
+        done(!locBlocked && res.statusCode < 500);
+      });
+    });
+
+    req.on('error', () => done(false));
+    req.on('timeout', () => {
+      req.destroy();
+      done(false);
+    });
+    if (method === 'POST') req.write('{}');
+    req.end();
+  });
+}
+
 async function pinHostsFallback(ifName) {
   try {
-    const { PROVIDERS } = require('./constants');
     const { resolveViaProvider, resolveReference } = require('./forwarder');
-    const { probeGoogleAccess } = require('../../network');
 
     const withTimeout = (p, ms, fallback) =>
       Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
 
-    const [refIps, ...providerResults] = await Promise.all([
-      withTimeout(resolveReference('generativelanguage.googleapis.com', ifName), 2000, []),
-      ...PROVIDERS.map((p) =>
-        withTimeout(resolveViaProvider('generativelanguage.googleapis.com', p, ifName), 2200, [])
-          .then((ips) => ({ p, ips: ips || [] }))
-      ),
-    ]);
+    const probeDomains = [
+      'daily-cloudcode-pa.googleapis.com',
+      'cloudcode-pa.googleapis.com',
+      'generativelanguage.googleapis.com',
+      'aisandbox-pa.googleapis.com',
+    ];
 
-    const refSet = new Set(refIps || []);
-    const candidates = [];
+    const perDomainCandidates = new Map();
+    const globalProxyPool = [];
+    const addProxyIp = (domain, ip) => {
+      if (!ip || isSinkholeIp(ip) || isGoogleDirectIp(ip)) return;
+      if (!globalProxyPool.includes(ip)) globalProxyPool.push(ip);
+      if (domain) {
+        if (!perDomainCandidates.has(domain)) perDomainCandidates.set(domain, []);
+        const list = perDomainCandidates.get(domain);
+        if (!list.includes(ip)) list.push(ip);
+      }
+    };
 
-    // 1-navbat: Reference IP dan farqli (SmartDNS almashtirgan) IP lar
-    for (const { ips } of providerResults) {
-      for (const ip of ips) {
-        if (!refSet.has(ip) && !candidates.includes(ip)) {
-          candidates.push(ip);
+    // Barcha provayderlardan jonli SmartDNS proksi IP larni yig'ish (Google to'g'ridan-to'g'ri IP larini chiqarib tashlash)
+    const discoveryTasks = [];
+    for (const domain of probeDomains) {
+      discoveryTasks.push(
+        withTimeout(resolveReference(domain, ifName), 2000, []).then((refIps) => ({ type: 'ref', domain, ips: refIps || [] }))
+      );
+      for (const p of PROVIDERS) {
+        discoveryTasks.push(
+          withTimeout(resolveViaProvider(domain, p, ifName), 2200, []).then((ips) => ({ type: 'prov', domain, ips: ips || [] }))
+        );
+      }
+    }
+
+    const discoveryResults = await Promise.all(discoveryTasks);
+    const refSets = new Map();
+    for (const r of discoveryResults) {
+      if (r.type === 'ref') {
+        if (!refSets.has(r.domain)) refSets.set(r.domain, new Set());
+        for (const ip of r.ips) refSets.get(r.domain).add(ip);
+      }
+    }
+    for (const r of discoveryResults) {
+      if (r.type === 'prov') {
+        const ref = refSets.get(r.domain) || new Set();
+        for (const ip of r.ips) {
+          if (!ref.has(ip)) addProxyIp(r.domain, ip);
         }
       }
     }
-    // 2-navbat: Boshqa provayder IP lari va zaxira IP lar
-    for (const { ips } of providerResults) {
-      for (const ip of ips) {
-        if (!candidates.includes(ip)) candidates.push(ip);
-      }
-    }
+
     for (const fallbackIp of (DEFAULT_FALLBACK_IPS || [])) {
-      if (!candidates.includes(fallbackIp)) candidates.push(fallbackIp);
+      addProxyIp(null, fallbackIp);
     }
 
-    let chosenIp = null;
-    for (const candidateIp of candidates.slice(0, 6)) {
-      const check = await probeGoogleAccess(candidateIp, 2000);
-      if (check && check.ok) {
-        chosenIp = candidateIp;
-        break;
+    if (globalProxyPool.length === 0) {
+      return { ok: false, pinnedCount: 0, verifiedMap: {}, error: 'SmartDNS proksi IP topilmadi' };
+    }
+
+    // Har bir Antigravity domeni uchun eng tezkor va TLS+HTTPS tasdiqlangan proksi IP ni tanlash
+    const candidateIpsToTest = globalProxyPool.slice(0, 6);
+    const verifiedEntries = [];
+    const verifiedMap = {};
+
+    await Promise.all(AG_HOSTNAMES.map(async (hostname) => {
+      const domainPreferred = perDomainCandidates.get(hostname) || [];
+      const orderedIps = [...domainPreferred, ...candidateIpsToTest.filter(ip => !domainPreferred.includes(ip))];
+
+      for (const ip of orderedIps.slice(0, 5)) {
+        const ok = await probeHostnameViaIp(ip, hostname, 2200);
+        if (ok) {
+          verifiedEntries.push({ hostname, ip });
+          verifiedMap[hostname] = ip;
+          return;
+        }
       }
+    }));
+
+    if (verifiedEntries.length === 0) {
+      return {
+        ok: false,
+        pinnedCount: 0,
+        verifiedMap: {},
+        error: 'Ishlaydigan SmartDNS proksi IP topilmadi (hosts ga o\'lik IP yozilmadi)',
+      };
     }
 
-    if (!chosenIp) {
-      return { ok: false, error: 'Ishlaydigan SmartDNS proksi IP topilmadi (NRPT + Relay ishlayveradi)' };
+    // Asl tartibni saqlash
+    const orderedEntries = AG_HOSTNAMES
+      .filter(h => verifiedMap[h])
+      .map(h => ({ hostname: h, ip: verifiedMap[h] }));
+
+    const writeRes = writeHostsEntries(orderedEntries);
+    if (!writeRes.ok) {
+      return { ok: false, pinnedCount: 0, verifiedMap: {}, error: writeRes.error };
     }
 
-    const entries = AG_HOSTNAMES.map((hostname) => ({ hostname, ip: chosenIp }));
-    Logger.debug(`Hosts fayli uchun tasdiqlangan SmartDNS IP tanlandi: ${chosenIp} (${entries.length} domen).`);
-    return writeHostsEntries(entries);
+    const usedIps = Array.from(new Set(orderedEntries.map(e => e.ip)));
+    Logger.debug(`Hosts fayli yangilandi: ${orderedEntries.length} domen -> ${usedIps.join(', ')}`);
+
+    return {
+      ok: true,
+      pinnedCount: orderedEntries.length,
+      usedIps,
+      verifiedMap,
+      entries: orderedEntries,
+    };
   } catch (e) {
-    return { ok: false, error: e.message };
+    return { ok: false, pinnedCount: 0, verifiedMap: {}, error: e.message };
   }
 }
 
@@ -202,4 +330,5 @@ module.exports = {
   writeHostsEntries,
   removeHostsEntries,
   pinHostsFallback,
+  probeHostnameViaIp,
 };

@@ -8,13 +8,31 @@ const dgram = require('dgram');
 const { execSync } = require('child_process');
 const os = require('os');
 const { RELAY_IP, RELAY_PORT, AG_HOSTNAMES } = require('./constants');
-const { parseDnsQueryName, getDnsQueryType, buildEmptyNoErrorResponse } = require('./packet');
+const { parseDnsQueryName, getDnsQueryType, buildEmptyNoErrorResponse, buildDnsAResponse } = require('./packet');
 const { forwardToProviders, forwardToSystem } = require('./forwarder');
 const Logger = require('../../logger');
 
 let _relayServer = null;
 let _relayEgress = null;
 const _agAnswerCache = new Map();
+const _verifiedHostMap = new Map();
+
+function setVerifiedHostMap(mapOrEntries) {
+  _verifiedHostMap.clear();
+  _agAnswerCache.clear();
+  if (!mapOrEntries) return;
+  const iter = mapOrEntries instanceof Map ? mapOrEntries.entries() : Object.entries(mapOrEntries);
+  for (const [host, ip] of iter) {
+    if (host && ip) {
+      _verifiedHostMap.set(String(host).toLowerCase(), String(ip).trim());
+    }
+  }
+}
+
+function clearVerifiedHostMap() {
+  _verifiedHostMap.clear();
+  _agAnswerCache.clear();
+}
 
 const PROTECTED_PROCESS_NAMES = [
   'sota.exe', 'sota', 'sotavpn.exe', 'sotavpn', 'sota-client.exe', 'sota-service.exe',
@@ -276,6 +294,17 @@ function startRelay(egress, maxRetries = 3) {
             return;
           }
 
+          if (qtype === 1 /* A */) {
+            const pinnedIp = _verifiedHostMap.get(hostKey);
+            if (pinnedIp) {
+              const directResp = buildDnsAResponse(msg, pinnedIp, 60);
+              if (directResp) {
+                server.send(directResp, rinfo.port, rinfo.address, () => {});
+                return;
+              }
+            }
+          }
+
           const ifName = _relayEgress?.ifName || null;
           const answer = await forwardToProviders(msg, hostname, ifName);
           if (answer) {
@@ -330,6 +359,8 @@ module.exports = {
   startRelay,
   stopRelay,
   getRelayEgress,
+  setVerifiedHostMap,
+  clearVerifiedHostMap,
   findPidsOnPort,
   killPid,
   freeRelayPort,

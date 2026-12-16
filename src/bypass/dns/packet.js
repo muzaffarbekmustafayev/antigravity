@@ -149,13 +149,46 @@ function getDnsQueryType(buf) {
 
 function buildEmptyNoErrorResponse(queryBuf) {
   if (!queryBuf || !Buffer.isBuffer(queryBuf) || queryBuf.length < 12) return null;
-  const resp = Buffer.from(queryBuf);
+  const qEnd = skipDnsName(queryBuf, 12);
+  const sliceEnd = (qEnd !== null && qEnd + 4 <= queryBuf.length) ? qEnd + 4 : queryBuf.length;
+  const resp = Buffer.from(queryBuf.subarray(0, sliceEnd));
   resp[2] = (queryBuf[2] & 0x01) | 0x81; // QR=1, RD preserved, RA=1
   resp[3] = 0x80; // RA=1, RCODE=0 (NOERROR)
+  resp.writeUInt16BE(1, 4); // QDCOUNT = 1
   resp.writeUInt16BE(0, 6); // ANCOUNT = 0
   resp.writeUInt16BE(0, 8); // NSCOUNT = 0
   resp.writeUInt16BE(0, 10); // ARCOUNT = 0
   return resp;
+}
+
+function buildDnsAResponse(queryBuf, ipv4, ttl = 60) {
+  if (!queryBuf || !Buffer.isBuffer(queryBuf) || queryBuf.length < 12) return null;
+  const parts = String(ipv4 || '').trim().split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+
+  const qEnd = skipDnsName(queryBuf, 12);
+  if (qEnd === null || qEnd + 4 > queryBuf.length) return null;
+
+  const head = Buffer.from(queryBuf.subarray(0, qEnd + 4));
+  head[2] = (queryBuf[2] & 0x01) | 0x81; // QR=1, RD preserved, RA=1
+  head[3] = 0x80; // RA=1, RCODE=0 (NOERROR)
+  head.writeUInt16BE(1, 4); // QDCOUNT = 1
+  head.writeUInt16BE(1, 6); // ANCOUNT = 1
+  head.writeUInt16BE(0, 8); // NSCOUNT = 0
+  head.writeUInt16BE(0, 10); // ARCOUNT = 0
+
+  const ans = Buffer.alloc(16);
+  ans.writeUInt16BE(0xC00C, 0); // Name pointer to offset 12
+  ans.writeUInt16BE(1, 2);      // TYPE = A
+  ans.writeUInt16BE(1, 4);      // CLASS = IN
+  ans.writeUInt32BE(ttl, 6);    // TTL
+  ans.writeUInt16BE(4, 10);     // RDLENGTH = 4
+  ans[12] = parts[0];
+  ans[13] = parts[1];
+  ans[14] = parts[2];
+  ans[15] = parts[3];
+
+  return Buffer.concat([head, ans]);
 }
 
 module.exports = {
@@ -165,4 +198,5 @@ module.exports = {
   skipDnsName,
   getDnsQueryType,
   buildEmptyNoErrorResponse,
+  buildDnsAResponse,
 };

@@ -29,6 +29,8 @@ const {
   startRelay,
   stopRelay,
   getRelayEgress,
+  setVerifiedHostMap,
+  clearVerifiedHostMap,
 } = require('./dns/relay');
 
 const {
@@ -50,10 +52,12 @@ const {
   resolveViaProvider,
 } = require('./dns/forwarder');
 
+const system = require('./dns/system');
+
 let _installedByUs = false;
 
 /**
- * SmartDNS va NRPT orqali to'liq unlock qilish (VPN-siz, to'g'ridan-to'g'ri mustaqil rejim)
+ * SmartDNS, NRPT, Hosts va Tizim himoyasi orqali VPN-siz to'liq unlock qilish
  */
 async function setup(options = {}) {
   const config = require('../config');
@@ -68,7 +72,8 @@ async function setup(options = {}) {
   const egress = detectEgress();
   const ifName = egress?.ifName ?? null;
 
-  // Har doim hosts faylini tozalash (soxta yoki o'lik IP lar qolib ketmasligi uchun)
+  // Avval eski hosts yozuvlarini (o'lik/Google direct IP larni) va keshni tozalash
+  clearVerifiedHostMap();
   removeHostsEntries();
 
   try {
@@ -79,41 +84,55 @@ async function setup(options = {}) {
     }
   }
 
-  let nrptOk = isNrptApplied();
-  if (!nrptOk) {
-    removeNrptRules();
+  const relayRunning = isRelayActive();
 
-    const nameservers = [RELAY_IP];
-    if (egress) {
-      for (const p of PROVIDERS) {
-        if (p.transport === 'udp') {
-          for (const ip of (p.v4 || [])) nameservers.push(ip);
-        }
+  // NRPT qoidalarini har doim yangilab qo'yish (yangi Antigravity domenlari qo'shilgan bo'lishi mumkin)
+  removeNrptRules();
+  const nameservers = relayRunning ? [RELAY_IP] : [];
+  if (!relayRunning && egress) {
+    for (const p of PROVIDERS) {
+      if (p.transport === 'udp') {
+        for (const ip of (p.v4 || [])) nameservers.push(ip);
       }
     }
+  }
+  const nrptRes = nameservers.length ? installNrptRules(nameservers) : { ok: false };
+  const nrptOk = !!(nrptRes && nrptRes.ok);
 
-    const nrptRes = installNrptRules(nameservers);
-    nrptOk = !!(nrptRes && nrptRes.ok);
+  // Tizim darajasidagi himoya: QUIC (UDP 443) blok + IPv4 ustuvorligi
+  const sysRes = system.applySystemBypass();
+
+  // Go va Electron NRPT ni chetlab o'tmasligi uchun har bir domen uchun tirik proksi IP ni hosts + relay ga bog'lash
+  const hostsRes = await pinHostsFallback(ifName);
+  if (hostsRes && hostsRes.ok && hostsRes.verifiedMap) {
+    setVerifiedHostMap(hostsRes.verifiedMap);
   }
 
-  // Go tili asosidagi Language Server Windows NRPT ni chetlab o'tgani sababli,
-  // faqat tirik va tasdiqlangan SmartDNS proksi IP manzili bo'lsa hosts fayliga yoziladi
-  const hostsRes = await pinHostsFallback(ifName);
   _installedByUs = true;
   flushDnsCache();
 
-  const relayRunning = isRelayActive();
+  const methodParts = [];
+  if (nrptOk) methodParts.push('nrpt');
+  if (relayRunning) methodParts.push('relay');
+  if (hostsRes?.ok) methodParts.push('hosts');
+  if (sysRes?.ok) methodParts.push('system');
+
   return {
     ok: !!(hostsRes?.ok || nrptOk || relayRunning),
-    method: hostsRes?.ok ? 'hybrid (nrpt + hosts)' : (nrptOk ? 'nrpt + relay' : (relayRunning ? 'relay' : 'none')),
+    method: methodParts.length ? methodParts.join(' + ') : 'none',
     ifName,
     hostsOk: !!hostsRes?.ok,
+    hostsPinnedCount: hostsRes?.pinnedCount || 0,
+    hostsUsedIps: hostsRes?.usedIps || [],
     hostsError: hostsRes?.error || null,
     nrptOk,
     relayRunning,
+    systemOk: !!sysRes?.ok,
+    ipv4Preferred: !!sysRes?.ipv4Preferred,
+    quicBlockedCount: sysRes?.quicBlockedCount || 0,
     note: hostsRes?.ok
-      ? 'Tasdiqlangan SmartDNS (NRPT + hosts) muvaffaqiyatli yoqildi'
-      : 'SmartDNS Relay / NRPT yoqildi (hosts uchun tirik zaxira IP talab qilinmadi/topilmadi)',
+      ? `Tasdiqlangan SmartDNS (${hostsRes.pinnedCount} domen -> ${(hostsRes.usedIps || []).join(', ')}) yoqildi`
+      : 'SmartDNS Relay / NRPT yoqildi (hosts uchun tirik zaxira IP topilmadi)',
   };
 }
 
@@ -122,13 +141,16 @@ async function setup(options = {}) {
  */
 function teardown(force = false) {
   if (!_installedByUs && !force) {
+    clearVerifiedHostMap();
     stopRelay();
     return;
   }
   _installedByUs = false;
+  clearVerifiedHostMap();
   stopRelay();
   removeNrptRules();
   removeHostsEntries();
+  system.restoreSystemBypass();
   flushDnsCache();
 }
 
@@ -167,4 +189,5 @@ module.exports = {
   removeHostsEntries,
   pinHostsFallback,
   resolveViaProvider,
+  system,
 };

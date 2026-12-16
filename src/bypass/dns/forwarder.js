@@ -7,7 +7,7 @@
 const dgram = require('dgram');
 const dns   = require('dns');
 const http2 = require('http2');
-const { PROVIDERS, REFERENCE_V4, REFERENCE_STUBS } = require('./constants');
+const { PROVIDERS, REFERENCE_V4, REFERENCE_STUBS, isSinkholeIp } = require('./constants');
 const { buildDnsQuery, parseDnsARecords } = require('./packet');
 const Logger = require('../../logger');
 
@@ -15,7 +15,7 @@ const Logger = require('../../logger');
 const _dohSessionPool = new Map();
 
 /**
- * DNS javob paketi to'g'ri va muvaffaqiyatli (NOERROR) ekanini va kamida bitta A-rekord borligini tekshirish
+ * DNS javob paketi to'g'ri, muvaffaqiyatli (NOERROR), kamida bitta haqiqiy A-rekord borligini va sinkhole (0.0.0.0) emasligini tekshirish
  */
 function isValidDnsResponse(buf) {
   if (!buf || !Buffer.isBuffer(buf) || buf.length < 12) return false;
@@ -27,7 +27,10 @@ function isValidDnsResponse(buf) {
   if (rcode !== 0) return false;
   // ANCOUNT (bytes 6-7) must be > 0 (at least one answer)
   const ancount = buf.readUInt16BE(6);
-  return ancount > 0;
+  if (ancount <= 0) return false;
+  const ips = parseDnsARecords(buf);
+  if (ips.length > 0 && ips.every(isSinkholeIp)) return false;
+  return true;
 }
 
 function getOrCreateHttp2Session(provider, ip) {

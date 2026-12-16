@@ -85,7 +85,11 @@ async function runAutoStart() {
   console.log(`  ${C.cyan}ℹ${C.reset}  Google AI API ulanishi jonli tekshirilmoqda...`);
   const directProbe = await probeGoogleAccess(null, 2500);
   const country = String(netInfo?.country || '').toUpperCase();
-  const forceSmartDns = process.argv.includes('--smartdns') || process.env.FORCE_SMARTDNS === 'true';
+  const forceSmartDns =
+    process.argv.includes('--smartdns') ||
+    process.argv.includes('--novpn') ||
+    process.env.FORCE_SMARTDNS === 'true' ||
+    process.env.AG_NO_VPN === 'true';
   const needsSmartDns =
     forceSmartDns ||
     !country ||
@@ -100,14 +104,19 @@ async function runAutoStart() {
     if (directProbe.blocked && !RESTRICTED_COUNTRIES.has(country)) {
       console.log(`  ${C.yellow}⚠${C.reset}  Joriy IP (${netInfo?.ip || '-'}, ${country}) Google tomonidan bloklangan ("User location is not supported").`);
     }
-    console.log(`  ${C.cyan}ℹ${C.reset}  SmartDNS (DoH Relay + NRPT + Hosts) yoqilmoqda...`);
+    console.log(`  ${C.cyan}ℹ${C.reset}  VPN-siz tizim himoyasi (SmartDNS + NRPT + Hosts + Firewall QUIC blok + IPv4) yoqilmoqda...`);
     const res = await bypass.enable({ force: true });
     dRes = res && res.dns;
 
     if (dRes && dRes.ok) {
       console.log(`  ${C.green}✓${C.reset}  SmartDNS faol (${dRes.method || 'active'}).`);
-      if (dRes.hostsError) {
-        console.log(`  ${C.dim}   • Hosts eslatmasi: ${dRes.hostsError}${C.reset}`);
+      if (dRes.hostsOk) {
+        console.log(`  ${C.green}✓${C.reset}  Hosts: ${dRes.hostsPinnedCount} ta domen tasdiqlangan proksi IP ga bog'landi (${(dRes.hostsUsedIps || []).join(', ')})`);
+      } else if (dRes.hostsError) {
+        console.log(`  ${C.yellow}•${C.reset}  Hosts eslatmasi: ${dRes.hostsError}`);
+      }
+      if (dRes.systemOk) {
+        console.log(`  ${C.green}✓${C.reset}  Tizim himoyasi: IPv4 ustuvor (${dRes.ipv4Preferred ? 'ha' : 'yo\'q'}) │ Firewall QUIC UDP/443 blok (${dRes.quicBlockedCount} ta exe)`);
       }
     } else if (dRes && dRes.error) {
       console.log(`  ${C.yellow}⚠${C.reset}  SmartDNS: ${dRes.error}`);
@@ -115,17 +124,17 @@ async function runAutoStart() {
 
     const postProbe = await probeGoogleAccess(null, 2500);
     if (postProbe.ok) {
-      console.log(`  ${C.green}✓${C.reset}  Google AI API tarmoq darajasida javob bermoqda (agar IDE da 400 region xatosi chiqsa — VPN IP yoki Google akkaunt regionini almashtiring).`);
+      console.log(`  ${C.green}✓${C.reset}  Google AI API tarmoq darajasida javob bermoqda.`);
     } else if (postProbe.blocked) {
       console.log(`  ${C.yellow}⚠${C.reset}  Google bu IP/hududni rad etmoqda ("User location is not supported").`);
-      console.log(`     ${C.dim}• Agar VPN yoqilgan bo'lsa — VPN ni o'chirib SmartDNS bilan sinang yoki boshqa davlat (NL/DE/US) VPN tanlang.${C.reset}`);
-      console.log(`     ${C.dim}• Windows tarmoq adapterida IPv6 ni o'chirib qo'ying.${C.reset}`);
+      console.log(`     ${C.dim}• VPN ni o'chirib to'g'ridan-to'g'ri "npm run novpn" orqali SmartDNS bilan sinang yoki IPv6 ni o'chiring.${C.reset}`);
     }
   } else {
     console.log(`  ${C.green}✓${C.reset}  Google AI API to'g'ridan-to'g'ri ochiq (${country}, ${netInfo?.ip || ''}).`);
     patch.patchAllInstalls({ force: true });
     dnsBypass.teardown(true);
-    console.log(`  ${C.green}✓${C.reset}  Eski hosts/NRPT qoidalari tozalandi — trafik to'g'ridan-to'g'ri ${country} tarmog'i/VPN orqali o'tadi.`);
+    console.log(`  ${C.green}✓${C.reset}  Eski hosts/NRPT/Firewall qoidalari tozalandi — trafik to'g'ridan-to'g'ri ${country} tarmog'i orqali o'tadi.`);
+    console.log(`     ${C.dim}• Agar VPN siz faqat SmartDNS tizim rejimini majburiy yoqmoqchi bo'lsangiz: npm run novpn${C.reset}`);
   }
 
   try {
