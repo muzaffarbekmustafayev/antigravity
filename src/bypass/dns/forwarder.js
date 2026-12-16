@@ -43,12 +43,21 @@ function getOrCreateHttp2Session(provider, ip) {
     });
 
     const cleanup = () => {
+      clearTimeout(connectTimer);
       _dohSessionPool.delete(poolKey);
       try {
         if (!session.destroyed) session.destroy();
       } catch (_) {}
     };
 
+    const connectTimer = setTimeout(() => {
+      if (!session.destroyed && !session.closed) {
+        cleanup();
+      }
+    }, 2000);
+    if (typeof connectTimer.unref === 'function') connectTimer.unref();
+
+    session.on('connect', () => clearTimeout(connectTimer));
     session.setTimeout(3000, cleanup);
     if (typeof session.unref === 'function') session.unref();
     session.on('error', cleanup);

@@ -200,6 +200,12 @@ function patchIdeMainJs(jsPath) {
     { name: 'isCountryEligible', val: 'true' },
     { name: 'isGeoAllowed', val: 'true' },
     { name: 'isGeoBlocked', val: 'false' },
+    { name: 'isUserEligible', val: 'true' },
+    { name: 'isRegionSupported', val: 'true' },
+    { name: 'isLocationSupported', val: 'true' },
+    { name: 'isCountrySupported', val: 'true' },
+    { name: 'isSupportedRegion', val: 'true' },
+    { name: 'isSupportedCountry', val: 'true' },
   ];
 
   for (const cr of callReplacements) {

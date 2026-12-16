@@ -44,19 +44,26 @@ const REFERENCE_STUBS = ['8.6.112.0', '8.47.69.0'];
 // DoH (HTTPS) birinchi o'ringa qo'yilgan — VPN yoniq bo'lsa ham UDP 53 portiga bog'lanmaydi
 const PROVIDERS = [
   {
-    name: 'dns-ai.ru',
+    name: 'comss.one (DoH)',
     transport: 'doh',
-    host: 'dns.dns-ai.ru',
+    host: 'dns.comss.one',
     path: '/dns-query',
-    addrs: ['192.144.59.14', '186.246.49.127', '185.251.90.181'],
+    addrs: ['91.107.124.176', '45.8.146.108'],
   },
   {
-    name: 'comss.one (Netherlands/NL)',
+    name: 'xbox-dns.ru (DoH)',
+    transport: 'doh',
+    host: 'xbox-dns.ru',
+    path: '/dns-query',
+    addrs: ['111.88.96.57', '111.88.96.56'],
+  },
+  {
+    name: 'comss.one (UDP)',
     transport: 'udp',
     v4: ['83.220.169.155', '212.109.195.93', '195.133.25.16'],
   },
   {
-    name: 'geohide.ru',
+    name: 'geohide.ru (UDP)',
     transport: 'udp',
     v4: ['45.155.204.190', '37.230.192.51'],
   },

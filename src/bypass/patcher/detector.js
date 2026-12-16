@@ -171,13 +171,15 @@ function findIdeJsTargets(installRoot) {
   candidates.push(path.join(installRoot, 'out', 'main.js'));
   candidates.push(path.join(installRoot, 'main.js'));
 
-  const vscodeExtDir = path.join(installRoot, 'resources', 'app', 'extensions', 'antigravity', 'dist');
-  candidates.push(path.join(vscodeExtDir, 'extension.js'));
+  const vscodeExtDir = path.join(installRoot, 'resources', 'app', 'extensions', 'antigravity');
+  candidates.push(path.join(vscodeExtDir, 'dist', 'extension.js'));
+  candidates.push(path.join(vscodeExtDir, 'out', 'extension.js'));
+  candidates.push(path.join(installRoot, 'resources', 'app', 'out', 'vs', 'workbench', 'workbench.desktop.main.js'));
   candidates.push(path.join(installRoot, 'dist', 'extension.js'));
 
-  return candidates.filter(p => {
+  return Array.from(new Set(candidates.filter(p => {
     try { return fs.statSync(p).isFile(); } catch (_) { return false; }
-  });
+  })));
 }
 
 function discoverInstalls(force = false) {
@@ -365,6 +367,9 @@ function detectInstallations(force = false) {
       if (foundDir) {
         const targetPath = path.join(foundDir, d.targetRel);
         const extraBins = findBinaryTargets(foundDir);
+        const extraJs = d.type === 'ide'
+          ? findIdeJsTargets(foundDir).filter(j => path.resolve(j).toLowerCase() !== path.resolve(targetPath).toLowerCase())
+          : [];
         const hasTarget = fs.existsSync(targetPath);
         let size = null;
         if (hasTarget) {
@@ -398,7 +403,7 @@ function detectInstallations(force = false) {
           id: d.id,
           name: d.name,
           target: hasTarget ? targetPath : (extraBins.length > 0 ? extraBins[0] : 'Not found'),
-          extraTargets: extraBins,
+          extraTargets: [...extraBins, ...extraJs],
           status: (hasTarget || extraBins.length > 0) ? 'found' : 'not found',
           patch: patchStatus,
           version: ver || 'N/A',

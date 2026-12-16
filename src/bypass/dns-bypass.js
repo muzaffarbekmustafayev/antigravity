@@ -79,7 +79,8 @@ async function setup(options = {}) {
     }
   }
 
-  if (!isNrptApplied()) {
+  let nrptOk = isNrptApplied();
+  if (!nrptOk) {
     removeNrptRules();
 
     const nameservers = [RELAY_IP];
@@ -91,20 +92,28 @@ async function setup(options = {}) {
       }
     }
 
-    installNrptRules(nameservers);
+    const nrptRes = installNrptRules(nameservers);
+    nrptOk = !!(nrptRes && nrptRes.ok);
   }
 
   // Go tili asosidagi Language Server Windows NRPT ni chetlab o'tgani sababli,
-  // hosts fayliga Comss SmartDNS (157.22.178.37) yoziladi — bu Rossiya hududida 100% ochilishini ta'minlaydi!
+  // faqat tirik va tasdiqlangan SmartDNS proksi IP manzili bo'lsa hosts fayliga yoziladi
   const hostsRes = await pinHostsFallback(ifName);
   _installedByUs = true;
   flushDnsCache();
 
+  const relayRunning = isRelayActive();
   return {
-    ok: true,
-    method: 'hybrid (nrpt + hosts)',
+    ok: !!(hostsRes?.ok || nrptOk || relayRunning),
+    method: hostsRes?.ok ? 'hybrid (nrpt + hosts)' : (nrptOk ? 'nrpt + relay' : (relayRunning ? 'relay' : 'none')),
     ifName,
-    note: 'Rossiya va MDH hududlari uchun SmartDNS (157.22.178.37) muvaffaqiyatli yoqildi'
+    hostsOk: !!hostsRes?.ok,
+    hostsError: hostsRes?.error || null,
+    nrptOk,
+    relayRunning,
+    note: hostsRes?.ok
+      ? 'Tasdiqlangan SmartDNS (NRPT + hosts) muvaffaqiyatli yoqildi'
+      : 'SmartDNS Relay / NRPT yoqildi (hosts uchun tirik zaxira IP talab qilinmadi/topilmadi)',
   };
 }
 

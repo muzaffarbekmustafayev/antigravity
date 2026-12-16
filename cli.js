@@ -12,7 +12,7 @@ const readline = require('readline');
 const patch    = require('./src/bypass/patch');
 const bypass   = require('./src/bypass');
 const dnsBypass = require('./src/bypass/dns-bypass');
-const { getNetworkStatus } = require('./src/network');
+const { getNetworkStatus, probeGoogleAccess } = require('./src/network');
 const {
   C,
   cls,
@@ -41,11 +41,11 @@ const RESTRICTED_COUNTRIES = new Set(['RU', 'BY', 'CN', 'IR', 'KP', 'SY', 'CU', 
 /**
  * Avtomatik rejim (npm start):
  * Barcha aniqlangan va hali patchlanmagan (qolgan) o'rnatilmalarni avtomatik tanlab patchlaydi,
- * regionga qarab SmartDNS yoki VPN rejimini sozlaydi va Watchdog ni ishga tushiradi (Web UI siz).
+ * Google API kirishini jonli tekshiradi va region/probe natijasiga qarab SmartDNS yoki VPN rejimini sozlaydi.
  */
 async function runAutoStart() {
   cls();
-  const netInfo = await getNetworkStatus();
+  const netInfo = await getNetworkStatus(true);
   drawBanner(netInfo);
 
   const allInstalls = patch.detectInstallations(true);
@@ -82,32 +82,56 @@ async function runAutoStart() {
   }
 
   console.log('');
+  console.log(`  ${C.cyan}ℹ${C.reset}  Google AI API ulanishi jonli tekshirilmoqda...`);
+  const directProbe = await probeGoogleAccess(null, 2500);
   const country = String(netInfo?.country || '').toUpperCase();
   const forceSmartDns = process.argv.includes('--smartdns') || process.env.FORCE_SMARTDNS === 'true';
-  const needsSmartDns = forceSmartDns || !country || country === 'UNKNOWN' || RESTRICTED_COUNTRIES.has(country);
+  const needsSmartDns =
+    forceSmartDns ||
+    !country ||
+    country === 'UNKNOWN' ||
+    RESTRICTED_COUNTRIES.has(country) ||
+    directProbe.blocked ||
+    directProbe.aborted ||
+    !directProbe.ok;
 
   let dRes = null;
   if (needsSmartDns) {
-    console.log(`  ${C.cyan}ℹ${C.reset}  Cheklangan hudud (${country || 'UNKNOWN'}) — SmartDNS va tarmoq sozlamalari yoqilmoqda...`);
+    if (directProbe.blocked && !RESTRICTED_COUNTRIES.has(country)) {
+      console.log(`  ${C.yellow}⚠${C.reset}  Joriy IP (${netInfo?.ip || '-'}, ${country}) Google tomonidan bloklangan ("User location is not supported").`);
+    }
+    console.log(`  ${C.cyan}ℹ${C.reset}  SmartDNS (DoH Relay + NRPT + Hosts) yoqilmoqda...`);
     const res = await bypass.enable({ force: true });
     dRes = res && res.dns;
 
     if (dRes && dRes.ok) {
       console.log(`  ${C.green}✓${C.reset}  SmartDNS faol (${dRes.method || 'active'}).`);
+      if (dRes.hostsError) {
+        console.log(`  ${C.dim}   • Hosts eslatmasi: ${dRes.hostsError}${C.reset}`);
+      }
     } else if (dRes && dRes.error) {
       console.log(`  ${C.yellow}⚠${C.reset}  SmartDNS: ${dRes.error}`);
     }
+
+    const postProbe = await probeGoogleAccess(null, 2500);
+    if (postProbe.ok) {
+      console.log(`  ${C.green}✓${C.reset}  Google AI API tasdiqlandi — ulanish ochiq!`);
+    } else if (postProbe.blocked) {
+      console.log(`  ${C.yellow}⚠${C.reset}  Google hali ham bu IP/hududni rad etmoqda ("User location is not supported").`);
+      console.log(`     ${C.dim}• Agar VPN yoqilgan bo'lsa — VPN ni o'chirib SmartDNS bilan sinang yoki boshqa davlat (NL/DE/US) VPN tanlang.${C.reset}`);
+      console.log(`     ${C.dim}• Windows tarmoq adapterida IPv6 ni o'chirib qo'ying.${C.reset}`);
+    }
   } else {
-    console.log(`  ${C.cyan}ℹ${C.reset}  Qo'llab-quvvatlanadigan hudud / VPN aniqlandi (${country}) — tarmoq tozalanmoqda...`);
+    console.log(`  ${C.green}✓${C.reset}  Google AI API to'g'ridan-to'g'ri ochiq (${country}, ${netInfo?.ip || ''}).`);
     patch.patchAllInstalls({ force: true });
     dnsBypass.teardown(true);
-    console.log(`  ${C.green}✓${C.reset}  Eski hosts/NRPT qoidalari tozalandi — trafik to'g'ridan-to'g'ri ${country} VPN orqali o'tadi.`);
+    console.log(`  ${C.green}✓${C.reset}  Eski hosts/NRPT qoidalari tozalandi — trafik to'g'ridan-to'g'ri ${country} tarmog'i/VPN orqali o'tadi.`);
   }
 
   try {
     const { isIdeRunning } = require('./src/bypass/patcher/process');
     if (isIdeRunning()) {
-      console.log(`  ${C.yellow}ℹ${C.reset}  Antigravity IDE ochiq: o'zgarishlar kuchga kirishi uchun IDE ni yopib qaytadan oching (Restart/Reload).`);
+      console.log(`  ${C.yellow}ℹ${C.reset}  Antigravity IDE ochiq: o'zgarishlar kuchga kirishi uchun IDE ni yopib qaytadan oching (Restart).`);
     }
   } catch (_) {}
 
@@ -121,7 +145,7 @@ async function runAutoStart() {
     wd.on('failed', ({ bin }) => console.log(`  ${C.red}✗${C.reset}  Qayta patchlashda xato: ${bin}`));
     wd.start();
 
-    console.log(`  ${C.dim}Watchdog fonda ishlamoqda. To'xtatish uchun Ctrl+C bosing.${C.reset}\n`);
+    console.log(`  ${C.dim}Watchdog va himoya fonda ishlamoqda. To'xtatish uchun Ctrl+C bosing.${C.reset}\n`);
 
     const shutdown = () => {
       console.log(`\n  ${C.cyan}ℹ${C.reset}  To'xtatilmoqda...`);

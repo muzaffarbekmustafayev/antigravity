@@ -166,8 +166,99 @@ function startNetworkWatcher(intervalMs = 10000, onChangeCallback = null) {
   return () => clearInterval(timer);
 }
 
+/**
+ * Google AI API endpointi joriy IP/marshrut orqali haqiqatda ochilishini tekshirish
+ */
+function probeGoogleAccess(targetIp = null, timeoutMs = 2500) {
+  function probeOne(host, path, method) {
+    return new Promise((resolve) => {
+      let finished = false;
+      const done = (val) => {
+        if (!finished) {
+          finished = true;
+          resolve(val);
+        }
+      };
+
+      const req = https.request({
+        host: targetIp || host,
+        port: 443,
+        path,
+        method,
+        servername: host,
+        headers: {
+          'Host': host,
+          'Content-Type': 'application/json',
+        },
+        timeout: timeoutMs,
+      }, (res) => {
+        let body = '';
+        res.on('data', (c) => {
+          if (body.length < 1024) body += c;
+        });
+        res.on('end', () => {
+          const isLocationBlocked =
+            (res.statusCode === 400 || res.statusCode === 403) &&
+            /location is not supported|user location|FAILED_PRECONDITION/i.test(body);
+
+          done({
+            host,
+            status: res.statusCode,
+            allowed: !isLocationBlocked && res.statusCode < 500,
+            blocked: isLocationBlocked,
+            aborted: false,
+            error: isLocationBlocked ? 'User location is not supported' : null,
+          });
+        });
+      });
+
+      req.on('error', (err) => {
+        done({
+          host,
+          status: 0,
+          allowed: false,
+          blocked: false,
+          aborted: true,
+          error: err.message,
+        });
+      });
+
+      req.on('timeout', () => {
+        req.destroy();
+        done({
+          host,
+          status: 0,
+          allowed: false,
+          blocked: false,
+          aborted: true,
+          error: 'timeout',
+        });
+      });
+
+      if (method === 'POST') req.write('{}');
+      req.end();
+    });
+  }
+
+  return Promise.all([
+    probeOne('generativelanguage.googleapis.com', '/v1beta/models', 'GET'),
+    probeOne('cloudcode-pa.googleapis.com', '/v1internal:loadCodeAssist', 'POST'),
+  ]).then((results) => {
+    const anyBlocked = results.some(r => r.blocked);
+    const anyAllowed = results.some(r => r.allowed);
+    const allAborted = results.every(r => r.aborted);
+    return {
+      ok: anyAllowed && !anyBlocked,
+      blocked: anyBlocked,
+      aborted: allAborted,
+      results,
+    };
+  });
+}
+
 module.exports = {
   getNetworkStatus,
   fetchCurrentIp,
   startNetworkWatcher,
+  probeGoogleAccess,
 };

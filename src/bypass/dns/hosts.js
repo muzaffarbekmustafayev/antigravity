@@ -137,29 +137,47 @@ function removeHostsEntries() {
 
 async function pinHostsFallback(ifName) {
   try {
-    const defaultIp = (DEFAULT_FALLBACK_IPS && DEFAULT_FALLBACK_IPS[0]) || '157.22.178.37';
-    const resolveFast = async (hostname) => {
-      const providerTasks = PROVIDERS.map(async (p) => {
-        const ips = await resolveViaProvider(hostname, p, ifName);
-        if (ips && ips.length) return ips[0];
-        throw new Error('empty');
-      });
-      const timeoutTask = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000));
-      try {
-        const ip = await Promise.race([Promise.any(providerTasks), timeoutTask]);
-        return { hostname, ip };
-      } catch (_) {
-        return { hostname, ip: defaultIp };
+    const { findSubstitutingProviders } = require('./forwarder');
+    const { probeGoogleAccess } = require('../../network');
+
+    let chosenIp = null;
+
+    // 1. O'rnini bosuvchi (SmartDNS proksi) provayderlarni tezkor tekshirish
+    try {
+      const subs = await Promise.race([
+        findSubstitutingProviders('generativelanguage.googleapis.com', ifName),
+        new Promise((r) => setTimeout(() => r([]), 3500)),
+      ]);
+      for (const s of subs) {
+        for (const candidateIp of (s.ips || [])) {
+          const check = await probeGoogleAccess(candidateIp, 2000);
+          if (check && check.ok) {
+            chosenIp = candidateIp;
+            break;
+          }
+        }
+        if (chosenIp) break;
       }
-    };
+    } catch (_) {}
 
-    const entries = (await Promise.all(AG_HOSTNAMES.map(resolveFast))).filter(Boolean);
-
-    if (entries.length > 0) {
-      Logger.debug(`Hosts fayli uchun ${entries.length} ta domen IP manzillari muvaffaqiyatli aniqlandi.`);
-      return writeHostsEntries(entries);
+    // 2. Zaxira IP lar (faqat tirik va bloklanmagan bo'lsa)
+    if (!chosenIp) {
+      for (const fallbackIp of (DEFAULT_FALLBACK_IPS || [])) {
+        const check = await probeGoogleAccess(fallbackIp, 2000);
+        if (check && check.ok) {
+          chosenIp = fallbackIp;
+          break;
+        }
+      }
     }
-    return { ok: false, error: 'Bypass provayderlaridan IP manzillarini olib bo\'lmadi' };
+
+    if (!chosenIp) {
+      return { ok: false, error: 'Ishlaydigan SmartDNS proksi IP topilmadi (hosts ga o\'lik IP yozilmadi)' };
+    }
+
+    const entries = AG_HOSTNAMES.map((hostname) => ({ hostname, ip: chosenIp }));
+    Logger.debug(`Hosts fayli uchun tasdiqlangan SmartDNS IP tanlandi: ${chosenIp} (${entries.length} domen).`);
+    return writeHostsEntries(entries);
   } catch (e) {
     return { ok: false, error: e.message };
   }

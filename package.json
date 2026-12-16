@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node cli.js",
+    "smartdns": "node cli.js --smartdns",
     "launch": "powershell -Command \"Start-Process powershell -ArgumentList '-ExecutionPolicy Bypass -File .\\launch.ps1' -Verb RunAs\"",
     "patch": "node patcher.js",
     "status": "node cli.js status",
