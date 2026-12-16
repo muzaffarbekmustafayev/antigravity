@@ -215,6 +215,7 @@ async function pinHostsFallback(ifName) {
     const probeDomains = [
       'daily-cloudcode-pa.googleapis.com',
       'cloudcode-pa.googleapis.com',
+      'aicode.googleapis.com',
       'generativelanguage.googleapis.com',
       'aisandbox-pa.googleapis.com',
     ];
@@ -270,7 +271,7 @@ async function pinHostsFallback(ifName) {
     }
 
     // Har bir Antigravity domeni uchun eng tezkor va TLS+HTTPS tasdiqlangan proksi IP ni tanlash
-    const candidateIpsToTest = globalProxyPool.slice(0, 6);
+    const candidateIpsToTest = globalProxyPool.slice(0, 8);
     const verifiedEntries = [];
     const verifiedMap = {};
 
@@ -278,7 +279,7 @@ async function pinHostsFallback(ifName) {
       const domainPreferred = perDomainCandidates.get(hostname) || [];
       const orderedIps = [...domainPreferred, ...candidateIpsToTest.filter(ip => !domainPreferred.includes(ip))];
 
-      for (const ip of orderedIps.slice(0, 5)) {
+      for (const ip of orderedIps.slice(0, 6)) {
         const ok = await probeHostnameViaIp(ip, hostname, 2200);
         if (ok) {
           verifiedEntries.push({ hostname, ip });

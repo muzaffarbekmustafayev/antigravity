@@ -130,6 +130,7 @@ async function setup(options = {}) {
     systemOk: !!sysRes?.ok,
     ipv4Preferred: !!sysRes?.ipv4Preferred,
     quicBlockedCount: sysRes?.quicBlockedCount || 0,
+    endpointConfigured: !!sysRes?.endpointConfigured,
     note: hostsRes?.ok
       ? `Tasdiqlangan SmartDNS (${hostsRes.pinnedCount} domen -> ${(hostsRes.usedIps || []).join(', ')}) yoqildi`
       : 'SmartDNS Relay / NRPT yoqildi (hosts uchun tirik zaxira IP topilmadi)',

@@ -85,7 +85,9 @@ async function runAutoStart() {
   console.log(`  ${C.cyan}ℹ${C.reset}  Google AI API ulanishi jonli tekshirilmoqda...`);
   const directProbe = await probeGoogleAccess(null, 2500);
   const country = String(netInfo?.country || '').toUpperCase();
+  const explicitDirect = process.argv.includes('--direct') || process.argv.includes('--vpn');
   const forceSmartDns =
+    !explicitDirect ||
     process.argv.includes('--smartdns') ||
     process.argv.includes('--novpn') ||
     process.env.FORCE_SMARTDNS === 'true' ||
@@ -116,7 +118,7 @@ async function runAutoStart() {
         console.log(`  ${C.yellow}•${C.reset}  Hosts eslatmasi: ${dRes.hostsError}`);
       }
       if (dRes.systemOk) {
-        console.log(`  ${C.green}✓${C.reset}  Tizim himoyasi: IPv4 ustuvor (${dRes.ipv4Preferred ? 'ha' : 'yo\'q'}) │ Firewall QUIC UDP/443 blok (${dRes.quicBlockedCount} ta exe)`);
+        console.log(`  ${C.green}✓${C.reset}  Tizim himoyasi: IPv4 ustuvor (${dRes.ipv4Preferred ? 'ha' : 'yo\'q'}) │ Firewall QUIC blok (${dRes.quicBlockedCount} ta exe) │ Daily endpoint (${dRes.endpointConfigured ? 'ha' : 'yo\'q'})`);
       }
     } else if (dRes && dRes.error) {
       console.log(`  ${C.yellow}⚠${C.reset}  SmartDNS: ${dRes.error}`);
@@ -127,14 +129,13 @@ async function runAutoStart() {
       console.log(`  ${C.green}✓${C.reset}  Google AI API tarmoq darajasida javob bermoqda.`);
     } else if (postProbe.blocked) {
       console.log(`  ${C.yellow}⚠${C.reset}  Google bu IP/hududni rad etmoqda ("User location is not supported").`);
-      console.log(`     ${C.dim}• VPN ni o'chirib to'g'ridan-to'g'ri "npm run novpn" orqali SmartDNS bilan sinang yoki IPv6 ni o'chiring.${C.reset}`);
+      console.log(`     ${C.dim}• VPN ni o'chirib to'g'ridan-to'g'ri "npm start" orqali SmartDNS bilan ishlang.${C.reset}`);
     }
   } else {
     console.log(`  ${C.green}✓${C.reset}  Google AI API to'g'ridan-to'g'ri ochiq (${country}, ${netInfo?.ip || ''}).`);
     patch.patchAllInstalls({ force: true });
     dnsBypass.teardown(true);
     console.log(`  ${C.green}✓${C.reset}  Eski hosts/NRPT/Firewall qoidalari tozalandi — trafik to'g'ridan-to'g'ri ${country} tarmog'i orqali o'tadi.`);
-    console.log(`     ${C.dim}• Agar VPN siz faqat SmartDNS tizim rejimini majburiy yoqmoqchi bo'lsangiz: npm run novpn${C.reset}`);
   }
 
   try {

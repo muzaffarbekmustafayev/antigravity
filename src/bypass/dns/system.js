@@ -121,16 +121,118 @@ function restoreIpv4Precedence() {
   } catch (_) {}
 }
 
+const DAILY_ENDPOINT = 'https://daily-cloudcode-pa.googleapis.com';
+const PRIMARY_ENDPOINT = 'https://cloudcode-pa.googleapis.com';
+
+function getIdeSettingsPaths() {
+  if (os.platform() !== 'win32') return [];
+  const appdata = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const candidates = [];
+  for (const folder of ['Antigravity', 'Antigravity IDE', 'Google Antigravity']) {
+    const userDir = path.join(appdata, folder, 'User');
+    if (fs.existsSync(userDir)) {
+      candidates.push(path.join(userDir, 'settings.json'));
+    }
+  }
+  return candidates;
+}
+
+function applyDailyEndpointConfig() {
+  if (os.platform() !== 'win32') return { ok: false, settingsUpdated: 0, envSet: false };
+  let envSet = false;
+  let settingsUpdated = 0;
+
+  try {
+    const out = runPs(`
+$cur = [Environment]::GetEnvironmentVariable('CLOUD_CODE_URL', 'User')
+if ([string]::IsNullOrWhiteSpace($cur) -or $cur -eq '${PRIMARY_ENDPOINT}' -or $cur -eq '${DAILY_ENDPOINT}') {
+  [Environment]::SetEnvironmentVariable('CLOUD_CODE_URL', '${DAILY_ENDPOINT}', 'User')
+  "ENV_OK"
+}`, 8000);
+    if (out && out.includes('ENV_OK')) {
+      envSet = true;
+      process.env.CLOUD_CODE_URL = DAILY_ENDPOINT;
+    }
+  } catch (_) {}
+
+  for (const settingsPath of getIdeSettingsPaths()) {
+    try {
+      let data = {};
+      if (fs.existsSync(settingsPath)) {
+        const raw = fs.readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, '').trim();
+        if (raw) {
+          try {
+            data = JSON.parse(raw);
+          } catch (_) {
+            // Skip files with non-standard JSONC comments so we never corrupt user settings
+            if (!/"jetski\.cloudCodeUrl"/.test(raw)) continue;
+            const replaced = raw.replace(
+              /"jetski\.cloudCodeUrl"\s*:\s*"[^"]*"/,
+              `"jetski.cloudCodeUrl": "${DAILY_ENDPOINT}"`
+            );
+            if (replaced !== raw) {
+              fs.writeFileSync(settingsPath, replaced, 'utf8');
+              settingsUpdated++;
+            }
+            continue;
+          }
+        }
+      }
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const curUrl = data['jetski.cloudCodeUrl'];
+        if (!curUrl || curUrl === PRIMARY_ENDPOINT) {
+          data['jetski.cloudCodeUrl'] = DAILY_ENDPOINT;
+          fs.writeFileSync(settingsPath, JSON.stringify(data, null, 2) + '\r\n', 'utf8');
+          settingsUpdated++;
+        } else if (curUrl === DAILY_ENDPOINT) {
+          settingsUpdated++;
+        }
+      }
+    } catch (_) {}
+  }
+
+  return { ok: envSet || settingsUpdated > 0, envSet, settingsUpdated };
+}
+
+function restoreDailyEndpointConfig() {
+  if (os.platform() !== 'win32') return;
+  try {
+    runPs(`
+$cur = [Environment]::GetEnvironmentVariable('CLOUD_CODE_URL', 'User')
+if ($cur -eq '${DAILY_ENDPOINT}') {
+  [Environment]::SetEnvironmentVariable('CLOUD_CODE_URL', $null, 'User')
+}`, 8000);
+    if (process.env.CLOUD_CODE_URL === DAILY_ENDPOINT) {
+      delete process.env.CLOUD_CODE_URL;
+    }
+  } catch (_) {}
+
+  for (const settingsPath of getIdeSettingsPaths()) {
+    try {
+      if (!fs.existsSync(settingsPath)) continue;
+      const raw = fs.readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, '').trim();
+      if (!raw) continue;
+      const data = JSON.parse(raw);
+      if (data && typeof data === 'object' && data['jetski.cloudCodeUrl'] === DAILY_ENDPOINT) {
+        delete data['jetski.cloudCodeUrl'];
+        fs.writeFileSync(settingsPath, JSON.stringify(data, null, 2) + '\r\n', 'utf8');
+      }
+    } catch (_) {}
+  }
+}
+
 function applySystemBypass() {
   if (os.platform() !== 'win32') {
-    return { ok: false, ipv4Preferred: false, quicBlockedCount: 0 };
+    return { ok: false, ipv4Preferred: false, quicBlockedCount: 0, endpointConfigured: false };
   }
   const ipv4Preferred = applyIpv4Precedence();
   const fw = applyFirewallQuicBlock();
+  const ep = applyDailyEndpointConfig();
   return {
-    ok: !!(ipv4Preferred || fw.ok),
+    ok: !!(ipv4Preferred || fw.ok || ep.ok),
     ipv4Preferred,
     quicBlockedCount: fw.count || 0,
+    endpointConfigured: !!(ep && ep.ok),
   };
 }
 
@@ -138,15 +240,19 @@ function restoreSystemBypass() {
   if (os.platform() !== 'win32') return;
   removeFirewallQuicBlock();
   restoreIpv4Precedence();
+  restoreDailyEndpointConfig();
 }
 
 module.exports = {
   FW_GROUP,
+  DAILY_ENDPOINT,
   collectAntigravityExes,
   applyFirewallQuicBlock,
   removeFirewallQuicBlock,
   applyIpv4Precedence,
   restoreIpv4Precedence,
+  applyDailyEndpointConfig,
+  restoreDailyEndpointConfig,
   applySystemBypass,
   restoreSystemBypass,
 };
