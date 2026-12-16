@@ -137,42 +137,53 @@ function removeHostsEntries() {
 
 async function pinHostsFallback(ifName) {
   try {
-    const { findSubstitutingProviders } = require('./forwarder');
+    const { PROVIDERS } = require('./constants');
+    const { resolveViaProvider, resolveReference } = require('./forwarder');
     const { probeGoogleAccess } = require('../../network');
 
-    let chosenIp = null;
+    const withTimeout = (p, ms, fallback) =>
+      Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
 
-    // 1. O'rnini bosuvchi (SmartDNS proksi) provayderlarni tezkor tekshirish
-    try {
-      const subs = await Promise.race([
-        findSubstitutingProviders('generativelanguage.googleapis.com', ifName),
-        new Promise((r) => setTimeout(() => r([]), 3500)),
-      ]);
-      for (const s of subs) {
-        for (const candidateIp of (s.ips || [])) {
-          const check = await probeGoogleAccess(candidateIp, 2000);
-          if (check && check.ok) {
-            chosenIp = candidateIp;
-            break;
-          }
+    const [refIps, ...providerResults] = await Promise.all([
+      withTimeout(resolveReference('generativelanguage.googleapis.com', ifName), 2000, []),
+      ...PROVIDERS.map((p) =>
+        withTimeout(resolveViaProvider('generativelanguage.googleapis.com', p, ifName), 2200, [])
+          .then((ips) => ({ p, ips: ips || [] }))
+      ),
+    ]);
+
+    const refSet = new Set(refIps || []);
+    const candidates = [];
+
+    // 1-navbat: Reference IP dan farqli (SmartDNS almashtirgan) IP lar
+    for (const { ips } of providerResults) {
+      for (const ip of ips) {
+        if (!refSet.has(ip) && !candidates.includes(ip)) {
+          candidates.push(ip);
         }
-        if (chosenIp) break;
       }
-    } catch (_) {}
+    }
+    // 2-navbat: Boshqa provayder IP lari va zaxira IP lar
+    for (const { ips } of providerResults) {
+      for (const ip of ips) {
+        if (!candidates.includes(ip)) candidates.push(ip);
+      }
+    }
+    for (const fallbackIp of (DEFAULT_FALLBACK_IPS || [])) {
+      if (!candidates.includes(fallbackIp)) candidates.push(fallbackIp);
+    }
 
-    // 2. Zaxira IP lar (faqat tirik va bloklanmagan bo'lsa)
-    if (!chosenIp) {
-      for (const fallbackIp of (DEFAULT_FALLBACK_IPS || [])) {
-        const check = await probeGoogleAccess(fallbackIp, 2000);
-        if (check && check.ok) {
-          chosenIp = fallbackIp;
-          break;
-        }
+    let chosenIp = null;
+    for (const candidateIp of candidates.slice(0, 6)) {
+      const check = await probeGoogleAccess(candidateIp, 2000);
+      if (check && check.ok) {
+        chosenIp = candidateIp;
+        break;
       }
     }
 
     if (!chosenIp) {
-      return { ok: false, error: 'Ishlaydigan SmartDNS proksi IP topilmadi (hosts ga o\'lik IP yozilmadi)' };
+      return { ok: false, error: 'Ishlaydigan SmartDNS proksi IP topilmadi (NRPT + Relay ishlayveradi)' };
     }
 
     const entries = AG_HOSTNAMES.map((hostname) => ({ hostname, ip: chosenIp }));

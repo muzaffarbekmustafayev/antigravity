@@ -145,7 +145,7 @@ async function runAutoStart() {
     wd.on('failed', ({ bin }) => console.log(`  ${C.red}✗${C.reset}  Qayta patchlashda xato: ${bin}`));
     wd.start();
 
-    console.log(`  ${C.dim}Watchdog va himoya fonda ishlamoqda. To'xtatish uchun Ctrl+C bosing.${C.reset}\n`);
+    console.log(`  ${C.dim}Watchdog va himoya fonda ishlamoqda — bu oynani yopmang, Antigravity IDE ni ishlatavering. (To'xtatish: Ctrl+C)${C.reset}\n`);
 
     const shutdown = () => {
       console.log(`\n  ${C.cyan}ℹ${C.reset}  To'xtatilmoqda...`);
