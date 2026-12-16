@@ -86,7 +86,7 @@ app.post('/api/free-port', (req, res) => {
 // 5. Apply Patch (Single or All)
 app.post('/api/patch', async (req, res) => {
   try {
-    const { targetIndex } = req.body;
+    const { targetIndex } = req.body || {};
     const all = patch.detectInstallations();
     const installed = all.filter(i => i.status === 'found');
 
@@ -150,7 +150,7 @@ app.post('/api/clean', (req, res) => {
 // 8. Test SmartDNS & DoH Providers against Google Antigravity endpoints
 app.post('/api/dns/test', async (req, res) => {
   try {
-    const hostname = req.body.hostname || 'generativelanguage.googleapis.com';
+    const hostname = (req.body && req.body.hostname) || 'generativelanguage.googleapis.com';
     const dohProvider = PROVIDERS.find(p => p.transport === 'doh') || PROVIDERS[0];
 
     const startTime = Date.now();

@@ -36,14 +36,88 @@ const {
   handleWatchdog,
 } = require('./src/ui/handlers');
 
-// Web Dashboard serverini (port 3000) avtomatik fonda ishga tushirish
-try {
-  const { startWebServer } = require('./server');
-  startWebServer(3000, '0.0.0.0', false);
-} catch (_) {}
+/**
+ * Avtomatik rejim (npm start):
+ * Barcha aniqlangan va hali patchlanmagan (qolgan) o'rnatilmalarni avtomatik tanlab patchlaydi,
+ * SmartDNS ni yoqadi va Watchdog + DNS relay ni ishga tushiradi (Web UI siz).
+ */
+async function runAutoStart() {
+  cls();
+  const netInfo = await getNetworkStatus();
+  drawBanner(netInfo);
+
+  const allInstalls = patch.detectInstallations(true);
+  renderDiscoveryCards(allInstalls);
+
+  const installedOnly = allInstalls.filter(i => i.status === 'found');
+  renderInstalledList(installedOnly);
+
+  const remaining = installedOnly.filter(i => i.patch !== 'already patched');
+
+  if (installedOnly.length === 0) {
+    console.log(`  ${C.yellow}⚠ Antigravity o'rnatilmalari topilmadi.${C.reset}`);
+  } else if (remaining.length === 0) {
+    console.log(`  ${C.green}✓ Barcha aniqlangan o'rnatilmalar allaqachon patchlangan.${C.reset}`);
+  } else {
+    console.log(`  ${C.cyan}⚡ Qolgan ${remaining.length} ta o'rnatilma avtomatik tanlandi:${C.reset}`);
+    for (const inst of remaining) {
+      console.log(`     • ${C.bold}${inst.name}${C.reset}`);
+    }
+    console.log('');
+
+    patch.killAffectedProcesses();
+    for (const inst of remaining) {
+      const r = patch.patchInstallation(inst, { force: true });
+      if (r.success || r.alreadyDone) {
+        console.log(`  ${C.green}✓${C.reset}  ${C.bold}${inst.name}${C.reset} muvaffaqiyatli patchlandi!`);
+        for (const d of r.details) {
+          console.log(`     ${C.dim}• ${d}${C.reset}`);
+        }
+      } else {
+        console.log(`  ${C.red}✗${C.reset}  ${inst.name} xatolik: ${r.errors.join(', ')}`);
+      }
+    }
+  }
+
+  console.log('');
+  console.log(`  ${C.cyan}ℹ${C.reset}  SmartDNS va tarmoq sozlamalari tekshirilmoqda...`);
+  const res = await bypass.enable({ force: true });
+  const dRes = res && res.dns;
+
+  if (dRes && dRes.ok) {
+    console.log(`  ${C.green}✓${C.reset}  SmartDNS faol (${dRes.method || 'active'}).`);
+  } else if (dRes && dRes.error) {
+    console.log(`  ${C.yellow}⚠${C.reset}  SmartDNS: ${dRes.error}`);
+  }
+
+  console.log('');
+  console.log(`  ${C.bold}${C.green}✅ Tayyor! Antigravity avtomatik sozlandi.${C.reset}`);
+
+  if (installedOnly.length > 0 || (dRes && dRes.ok)) {
+    const { Watchdog } = require('./src/bypass/watchdog');
+    const wd = new Watchdog({ keepAlive: true });
+    wd.on('repatched', ({ bin }) => console.log(`  ${C.green}✓${C.reset}  Yangilanish aniqlandi va qayta patchlandi: ${bin}`));
+    wd.on('failed', ({ bin }) => console.log(`  ${C.red}✗${C.reset}  Qayta patchlashda xato: ${bin}`));
+    wd.start();
+
+    console.log(`  ${C.dim}SmartDNS Relay va Watchdog fonda ishlamoqda. To'xtatish uchun Ctrl+C bosing.${C.reset}\n`);
+
+    const shutdown = () => {
+      console.log(`\n  ${C.cyan}ℹ${C.reset}  To'xtatilmoqda...`);
+      wd.stop();
+      bypass.disable(true);
+      process.exit(0);
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    return;
+  }
+
+  exitGracefully(0);
+}
 
 /**
- * Asosiy interaktiv boshqaruv sikli (npm start interfeysi)
+ * Ixtiyoriy interaktiv menyu (node cli.js menu)
  */
 async function runInteractiveLoop() {
   const rl = readline.createInterface({
@@ -56,19 +130,15 @@ async function runInteractiveLoop() {
     const netInfo = await getNetworkStatus();
     drawBanner(netInfo);
 
-    // 1. O'rnatilmalarni aniqlash (kesh tufayli 0ms da bajariladi)
     const allInstalls = patch.detectInstallations();
     renderDiscoveryCards(allInstalls);
 
-    // 2. Sizda borlari ro'yxati
     const installedOnly = allInstalls.filter(i => i.status === 'found');
     renderInstalledList(installedOnly);
 
-    // 3. Menyu buyruqlari
     renderMenuOptions(installedOnly.length);
 
-    // 4. User choice
-    const answer = (await ask(rl, `  ${C.bold}Enter your choice [1-${installedOnly.length || 1}, A, R, O, S, W, Q]: ${C.reset}`)).toUpperCase();
+    const answer = (await ask(rl, `  ${C.bold}Enter your choice [1-${installedOnly.length || 1}, A, R, S, W, Q]: ${C.reset}`)).toUpperCase();
 
     if (answer === 'Q' || answer === '0') {
       cls();
@@ -87,19 +157,6 @@ async function runInteractiveLoop() {
 
     if (answer === 'R') {
       await handleRestore(installedOnly, rl);
-      continue;
-    }
-
-    if (answer === 'O') {
-      console.log(`\n  🌐 Web interfeys brauzerda ochilmoqda: http://localhost:3000`);
-      try {
-        if (process.platform === 'win32') {
-          require('child_process').exec('start http://localhost:3000');
-        } else if (process.platform === 'darwin') {
-          require('child_process').exec('open http://localhost:3000');
-        }
-      } catch (_) {}
-      await waitEnter(rl);
       continue;
     }
 
@@ -180,8 +237,13 @@ async function main() {
     return;
   }
 
-  // Default: run interactive CLI menu loop
-  await runInteractiveLoop();
+  if (cmd === 'menu') {
+    await runInteractiveLoop();
+    return;
+  }
+
+  // Default (npm start): avtomatik qolganlarni tanlab ishga tushirish (Web UI siz)
+  await runAutoStart();
 }
 
 if (require.main === module) {
@@ -191,4 +253,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main };
+module.exports = { main, runAutoStart };

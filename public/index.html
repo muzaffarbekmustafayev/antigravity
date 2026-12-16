@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Antigravity Bypass — Regional Unlocker & Binary Patcher</title>
+  <meta name="description" content="Google Antigravity regional bypass, binary patcher, and DNS unlocker for restricted regions">
+  <meta property="og:title" content="Antigravity Bypass">
+  <meta property="og:description" content="Google Antigravity regional bypass, binary patcher, and DNS unlocker for restricted regions">
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
@@ -230,9 +233,11 @@
     // Server bazaviy URL manzili:
     // Agar sahifa Live Server (masalan, port 5500) yoki boshqa port orqali ochilgan bo'lsa,
     // so'rovlarni avtomatik ravishda Node.js server (http://localhost:3000) ga yo'naltiramiz.
-    const API_BASE = (window.location.protocol.startsWith('http') && window.location.port !== '3000')
-      ? 'http://localhost:3000'
-      : '';
+    const isLocalNon3000 =
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+      window.location.port &&
+      window.location.port !== '3000';
+    const API_BASE = isLocalNon3000 ? 'http://localhost:3000' : '';
 
     function updateBackendStatus(isOnline, errMessage = '') {
       const badge = document.getElementById('connectionBadge');

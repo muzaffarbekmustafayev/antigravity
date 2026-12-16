@@ -2,4 +2,9 @@
 /**
  * start.js — Antigravity Manager ishga tushiruvchi
  */
-require('./cli.js');
+const { main } = require('./cli.js');
+
+main().catch((e) => {
+  console.error('Error:', e);
+  process.exit(1);
+});
